@@ -1,0 +1,16 @@
+# Secrets
+api_key.txt
+mail_config.json
+
+# Collected data and generated files
+logs/
+routes.geojson
+routes_map.html
+
+# Python / environment
+.venv/
+__pycache__/
+*.pyc
+
+# IDE
+.idea/
