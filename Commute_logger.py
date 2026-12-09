@@ -46,7 +46,7 @@ TRAVEL_MODE = "DRIVE"      # DRIVE | BICYCLE | WALK | TRANSIT | TWO_WHEELER
 START = "07:15"            # first measurement
 END = "08:15"              # last measurement (inclusive)
 INTERVAL_S = 60            # seconds between measurements
-WEEKDAYS_ONLY = True       # True: do not run the window at weekends
+WEEKDAYS_ONLY = False       # True: do not run the window at weekends
 LOG_DIR = Path(__file__).with_name("logs")   # all CSV and log files go here
 LOG_DIR.mkdir(parents=True, exist_ok=True)
 CSV_PATH = LOG_DIR / "commute_log.csv"       # window and live measurements go to the same file

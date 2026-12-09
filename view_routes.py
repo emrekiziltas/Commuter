@@ -38,7 +38,9 @@ HTML = """<!doctype html>
   #wrap { display: flex; height: 100%; }
   #side { width: 340px; overflow-y: auto; padding: 12px; box-sizing: border-box; border-right: 1px solid #ccc; }
   #map { flex: 1; }
-  h1 { font-size: 16px; margin: 0 0 8px; }
+  .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  h1 { font-size: 16px; margin: 0; }
+  select { font-size: 12px; padding: 3px 6px; border-radius: 4px; border: 1px solid #ccc; background: #fff; }
   .r { border: 1px solid #ddd; border-radius: 6px; padding: 8px; margin-bottom: 8px; cursor: pointer; }
   .r.off { opacity: .4; }
   .sw { display: inline-block; width: 14px; height: 14px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; }
@@ -49,7 +51,17 @@ HTML = """<!doctype html>
 </head>
 <body>
 <div id="wrap">
-  <div id="side"><h1>Routes seen</h1><div id="list"></div></div>
+  <div id="side">
+    <div class="head">
+      <h1>Routes seen</h1>
+      <select id="sort">
+        <option value="asc">Distance: Shortest first</option>
+        <option value="desc">Distance: Longest first</option>
+        <option value="orig">Default order</option>
+      </select>
+    </div>
+    <div id="list"></div>
+  </div>
   <div id="map"></div>
 </div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -71,15 +83,19 @@ if (location.protocol === "file:") {
 
 const all = L.featureGroup();
 const list = document.getElementById("list");
+const sortSelect = document.getElementById("sort");
 
-data.features.forEach((f, i) => {
+// Her rotanın harita çizgisini ve DOM kartını bir kez oluşturup saklıyoruz
+const items = data.features.map((f, i) => {
   const p = f.properties || {};
   const color = colors[i % colors.length];
   const latlngs = f.geometry.coordinates.map(c => [c[1], c[0]]);
   const line = L.polyline(latlngs, { color: color, weight: 5, opacity: 0.85 });
+  const dist = typeof p.distance_m === "number" ? p.distance_m : Infinity;
   const km = p.distance_m ? (p.distance_m / 1000).toFixed(2) + " km" : "";
   const min = p.duration_s ? (p.duration_s / 60).toFixed(1) + " min" : "";
   const streets = (p.streets || []).join(" > ");
+
   line.bindPopup("<b>" + esc(p.route_id || i) + "</b><br>" + esc(km) + " &middot; " + esc(min) +
                  "<br>" + esc(streets));
   line.addTo(all);
@@ -90,13 +106,13 @@ data.features.forEach((f, i) => {
     "</b> &mdash; " + esc(km) + " &middot; " + esc(min) +
     '<div class="m">First seen: ' + esc(p.first_seen || "-") + "</div>" +
     '<div class="s">' + esc(streets) + "</div>";
+
   let on = true;
   div.addEventListener("click", () => {
     on = !on;
     div.classList.toggle("off", !on);
     if (on) { line.addTo(all); } else { all.removeLayer(line); }
   });
-  list.appendChild(div);
 
   if (i === 0) {
     L.circleMarker(latlngs[0], { radius: 7, color: "#111", fillColor: "#fff", fillOpacity: 1 })
@@ -104,7 +120,23 @@ data.features.forEach((f, i) => {
     L.circleMarker(latlngs[latlngs.length - 1], { radius: 7, color: "#111", fillColor: "#111", fillOpacity: 1 })
       .bindTooltip("End (work)").addTo(all);
   }
+
+  return { origIndex: i, dist, div };
 });
+
+function renderList() {
+  const mode = sortSelect.value;
+  const sorted = [...items].sort((a, b) => {
+    if (mode === "asc") return a.dist - b.dist;
+    if (mode === "desc") return b.dist - a.dist;
+    return a.origIndex - b.origIndex;
+  });
+  list.innerHTML = "";
+  sorted.forEach(item => list.appendChild(item.div));
+}
+
+sortSelect.addEventListener("change", renderList);
+renderList(); // İlk açılışta mesafeye göre (kısadan uzuna) sıralar
 
 all.addTo(map);
 map.fitBounds(all.getBounds().pad(0.1));
