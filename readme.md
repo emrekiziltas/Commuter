@@ -5,11 +5,12 @@ A small set of Python scripts for the home-to-work drive. `commute_logger.py` re
 | Script | Purpose |
 |---|---|
 | `commute_logger.py` | Measures the drive time every minute in a morning window (plus one-off live measurements) and writes `logs/commute_log.csv` |
-| `commute_report.py` | Daily summary of the log, printed to the terminal (optional HTML report) |
+| `commute_report.py` | Daily summary of the log, printed to the terminal (optional HTML report), with weekday comparison, weekday breakdown and leave-by time |
+| `commute_period_report.py` | Weekly or monthly summary of the log with trends, leave-by times and daily detail (optional HTML report) |
 | `show_routes.py` | Fetch the main route and alternatives from TomTom and export them as GeoJSON |
 | `view_routes.py` | Show the routes in `logs/routes_seen.geojson` on an interactive map |
 
-All scripts use only the Python standard library, so there is nothing to install.
+All scripts use only the Python standard library (Python 3.8+), so there is nothing to install.
 
 ## Folder layout
 
@@ -17,6 +18,7 @@ All scripts use only the Python standard library, so there is nothing to install
 Commute logger/
 ├── commute_logger.py
 ├── commute_report.py
+├── commute_period_report.py
 ├── show_routes.py
 ├── view_routes.py
 ├── api_key.txt                  (API key, see below)
@@ -24,7 +26,10 @@ Commute logger/
 ├── routes.geojson               (created by show_routes.py)
 ├── routes_map.html              (created by view_routes.py)
 └── logs/
-    ├── commute_log.csv          (written by commute_logger.py, read by commute_report.py)
+    ├── commute_log.csv          (written by commute_logger.py, read by the report scripts)
+    ├── commute_report_<date>.html       (written by commute_report.py --html)
+    ├── commute_weekly_report.html       (written by commute_period_report.py --html)
+    ├── commute_monthly_report.html      (written by commute_period_report.py --period month --html)
     ├── routes_seen.geojson      (written by commute_logger.py, read by view_routes.py)
     ├── run_log.txt              (run messages with timestamps)
     ├── alert_state.json         (e-mail alert state)
@@ -77,10 +82,9 @@ python commute_logger.py [--test] [--no-live] [--test-mail] [--start HH:MM] [--e
 Examples:
 
 ```
-python commute_logger.py 
+python commute_logger.py
 python commute_logger.py --test
 python commute_logger.py --start 10:45 --end 11:00 --csv test_log.csv
-
 ```
 
 The script is meant to be started by a scheduler (for example Windows Task Scheduler) on weekday mornings. If it starts before `START` it waits for the first measurement.
@@ -103,6 +107,7 @@ traffic_delay_s, historic_s, live_s, distance_m, status, kind, route_id
 - `duration_s`: drive time with current traffic. `static_s`: free-flow time. `traffic_delay_s`: the difference.
 - `historic_s`: TomTom's historic-traffic estimate. `live_s`: estimate including live incidents.
 - `historic_s`, `live_s` and `route_id` are filled only with TomTom. They are empty with Google.
+- `kind`: `window` (per-minute morning measurement) or `live` (one-off).
 - Durations are in seconds and distances in metres.
 
 ### Route tracking (TomTom)
@@ -122,22 +127,36 @@ An alert is sent when the trip reaches `ALERT_MIN_DURATION` minutes, or when lea
 Reads the commute log and prints a daily summary. By default it writes no files: each run reads the log, calculates the figures and prints them. It looks for `logs/commute_log.csv` next to the script.
 
 ```
-python commute_report.py [--csv FILE] [--date YYYY-MM-DD] [--html [FILE]]
+python commute_report.py [--csv FILE] [--date YYYY-MM-DD] [--route NAME] [--compare]
+                         [--target HH:MM] [--summary [DAYS]] [--fixed T1 T2 ...]
+                         [--jump SECONDS] [--html [FILE]] [--no-open]
 ```
 
 | Option | Description | Default |
 |---|---|---|
 | `--date YYYY-MM-DD` | Report on a specific day | Latest date in the CSV |
 | `--csv FILE` | Read a different CSV file | `logs/commute_log.csv` |
+| `--route NAME` | Route to report on. Must match the `route` column of the CSV (the logger's `ROUTE_NAME`) | `home->work` |
+| `--compare` | Compare the day with your own average for the same weekday | Off |
+| `--target HH:MM` | Target arrival time; shows the latest departure that still arrives by then | Off |
+| `--summary [DAYS]` | Add a weekday-by-weekday breakdown, for all days or only the last N days | Off |
+| `--fixed T1 T2 ...` | Departure times to compare, space-separated | `07:30 07:45 08:00` |
+| `--jump SECONDS` | Minute-to-minute change that counts as a sudden change | `50` |
 | `--html [FILE]` | Also write an HTML report and open it in the default browser. Without a path it is saved as `logs/commute_report_<date>.html` | Off |
+| `--no-open` | Write the HTML but do not open the browser | Off |
 | `-h` | Show help | |
+
+> **Route name:** the default route filter is `home->work`. If your log uses a different `ROUTE_NAME` (for example `ev->is`), pass it with `--route`, otherwise the report stops with "No rows found for route".
 
 Examples:
 
 ```
 python commute_report.py
 python commute_report.py --date 2026-11-26
-python commute_report.py --date 2026-11-26 --html
+python commute_report.py --compare --target 08:30
+python commute_report.py --compare --target 08:30 --summary --html
+python commute_report.py --summary 15 --target 08:30
+python commute_report.py --route "ev->is" --html --no-open
 python commute_report.py --csv C:\other\path\log.csv
 python commute_report.py --html C:\Users\you\Desktop\report.html
 ```
@@ -148,14 +167,74 @@ python commute_report.py --html C:\Users\you\Desktop\report.html
 - **Average, best and worst departure**: with the time and duration of each, and the most recent measurement.
 - **Traffic delay**: average delay against the free-flow time (`static_s`).
 - **Versus historic**: average difference between the actual duration and TomTom's historic expectation (`historic_s`). A positive value means slower than expected.
-- **Fixed departure times**: 07:30, 07:45 and 08:00 compared with the best departure.
-- **Sudden changes**: minute-to-minute jumps of 50 seconds or more.
+- **Versus past weekdays** (`--compare`): average difference from your own history for the same weekday and departure minute.
+- **Target** (`--target`): the latest departure in the window that still arrives by the target time, with the expected arrival.
+- **Fixed departure times**: by default 07:30, 07:45 and 08:00 compared with the best departure (change with `--fixed`).
+- **Sudden changes**: minute-to-minute jumps of `--jump` seconds or more (default 50).
 - **One-off measurements**: any `live` rows for the day (for example the 16:00 return trip).
+- **Weekday breakdown** (`--summary`): for each weekday, the average duration, best departure, typical time of the first spike, the fixed departure times and, with `--target`, the latest departure for the target.
 - **Data quality notes**: rows whose distance differs from the day's most common value (the route may have changed), and a warning when the window has fewer than 20 measurements.
 
-The HTML report adds summary cards and a chart of duration by departure time, with the historic and free-flow lines for reference. It supports light and dark mode.
+The HTML report adds summary cards and a chart of duration by departure time, with the historic and free-flow lines (and the weekday average with `--compare`) for reference. It supports light and dark mode. Only `kind = window` rows are used for the main statistics.
 
-The sudden-change threshold is the `JUMP_S` constant at the top of `commute_report.py` (default 50 seconds). Only `kind = window` rows are used for the main statistics.
+---
+
+## commute_period_report.py
+
+Summarises the log per week or per month, so you can see trends over time instead of one day. It reads the same `logs/commute_log.csv` and, like `commute_report.py`, writes files only when `--html` is given.
+
+```
+python commute_period_report.py [--period week|month] [--last N] [--target HH:MM]
+                                [--fixed T1 T2 ...] [--from HH:MM] [--to HH:MM]
+                                [--jump SECONDS] [--daily] [--route NAME] [--csv FILE]
+                                [--html [FILE]] [--no-open]
+```
+
+| Option | Description | Default |
+|---|---|---|
+| `--period week\|month` | Group by ISO week (Monday to Sunday) or by calendar month | `week` |
+| `--last N` | Only the last N periods | All |
+| `--target HH:MM` | Arrival deadline; adds leave-by times | Off |
+| `--fixed T1 T2 ...` | Departure times to compare | `07:30 07:45 08:00` |
+| `--from HH:MM`, `--to HH:MM` | Comparison window used for the headline averages | `07:40`, `08:05` |
+| `--jump SECONDS` | Minute-to-minute change that counts as a spike | `50` |
+| `--daily` | Print per-day rows under each period in the text report | Off |
+| `--route NAME` | Route to report on (must match the CSV `route` column, see the note above) | `home->work` |
+| `--csv FILE` | Read a different CSV file | `logs/commute_log.csv` |
+| `--html [FILE]` | Also write an HTML report. Without a path: `logs/commute_weekly_report.html` or `logs/commute_monthly_report.html` | Off |
+| `--no-open` | Write the HTML but do not open the browser | Off |
+
+Examples:
+
+```
+python commute_period_report.py
+python commute_period_report.py --period month --target 08:30 --html
+python commute_period_report.py --last 4 --daily --target 08:30
+python commute_period_report.py --route "ev->is" --period month
+```
+
+### What each period shows
+
+- **Days, Avg, Delay**: number of days with data, average trip time and average traffic delay in the comparison window.
+- **Delta / Change**: difference in average duration compared with the previous period.
+- **Best**: departure minute with the lowest average duration over the period.
+- **1st spike**: average time of the first sudden increase and on how many days it occurred.
+- **Fixed departures**: average duration when leaving at each `--fixed` time.
+- **Leave@target (avg / safe)**: latest departure that still arrives by `--target`.
+  - *avg* uses the period's average curve, so you arrive on time about half of the days.
+  - *safe* uses the 85th-percentile curve, so you arrive late roughly one day in seven.
+- **Worst and best day**: with average and peak.
+- **Alternative route**: share of measurements on a route other than the most common one, with the `route_id` values.
+- **Daily detail**: per-day average, delay, first spike and peak (`--daily` in the text report, collapsible sections in the HTML).
+
+The HTML report adds summary cards, a stacked bar chart of free-flow time plus traffic delay per period, and a summary table. It supports light and dark mode.
+
+### Design notes
+
+- **Comparison window.** Some days are sampled for only part of the morning, while others cover the full window. Headline averages therefore use a fixed window (07:40 to 08:05 by default) so periods are comparable. Change it with `--from` and `--to`.
+- **Curve coverage.** A departure minute is included in the best/worst and leave-by curves only if at least half of the period's days measured it.
+- **Partial periods.** A week or month with few days (for example a month that has just started) is shown with its day count. Read its averages with caution.
+- **Mixed routes.** Averages include whichever route was fastest at each measurement. Check the alternative-route note if a period looks unusually slow or fast.
 
 ---
 
@@ -194,7 +273,21 @@ python view_routes.py other.geojson    # reads a different GeoJSON file
 
 ---
 
+## Typical workflow
+
+```
+# Every morning the scheduler runs the logger
+python commute_logger.py
+
+# Look at one day, compared with your usual for that weekday
+python commute_report.py --compare --target 08:30
+
+# Each week or month: trends, and when to leave for a 08:30 start
+python commute_period_report.py --target 08:30 --last 4 --daily
+python commute_period_report.py --period month --target 08:30 --html
+```
+
 ## Notes
 
-- With only a few days of data the report figures describe what was observed that day. They are not forecasts. Day-to-day comparisons become more meaningful once a few weeks have accumulated.
+- With only a few days of data the report figures describe what was observed. They are not forecasts. Day-to-day and week-to-week comparisons become more meaningful once a few weeks have accumulated.
 - Compare similar days only, since weekdays, school holidays and bank holidays behave differently.
